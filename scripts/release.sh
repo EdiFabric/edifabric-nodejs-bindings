@@ -31,7 +31,7 @@ main_tgz="$(cd "$work" && npm pack --silent "$OLDPWD/dist/npm/edifabric-x12")"
 platform_tgz="$(cd "$work" && npm pack --silent "$OLDPWD/dist/npm/$platform")"
 (cd "$work" && npm init -y >/dev/null && npm install --silent --no-audit --no-fund "./$main_tgz" "./$platform_tgz")
 cp scripts/smoke-test.cjs "$work/"
-(cd "$work" && node smoke-test.cjs)
+(cd "$work" && EDIFABRIC_SAMPLES="$OLDPWD" node smoke-test.cjs)
 
 publish_args=(--access public --tag "$tag")
 [ "$dry_run" = 1 ] && publish_args+=(--dry-run)

@@ -38,7 +38,10 @@ after the native build for that version is uploaded there.
    the package, **Settings > Trusted publisher > GitHub Actions**, owner `EdiFabric`, repository
    `edifabric-nodejs-bindings`, workflow `publish-npm.yml`, environment `npm`. Then delete the
    `NPM_TOKEN` secret.
-4. For publishing from your machine only: run `npm login` with an account that has publish
+4. Add a repository secret `EDIFABRIC_SERIAL` (**Settings > Secrets and variables > Actions**) with a
+   Developer or Enterprise serial. The smoke tests parse on every platform, and the demo serial's daily quota
+   (error 639) runs out quickly. Without the secret they fall back to the demo serial.
+5. For publishing from your machine only: run `npm login` with an account that has publish
    rights to the packages.
 
 ## Release

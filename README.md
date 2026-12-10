@@ -168,11 +168,73 @@ fs.closeSync(out);
 
 Both wrap the underlying `startSplit`/`split`/`getResult` and
 `startMerge`/`merge`/`getResult` sequences, which you can also drive directly.
+There is one of each per process; to split or merge several files at once, use sessions.
+
+### Sessions (Native 2.0.0)
+
+A session is a split or a merge of its own, so any number can be open at once. Close each one when done
+(or declare it with `using` on Node versions that support it):
+
+```javascript
+const session = ef.openSplit(edi, ef.ParseMode.JSON, config);
+try {
+    for (const { payload, offset, isLast } of session) handle(JSON.parse(payload.toString('utf8')));
+} finally {
+    session.close();
+}
+
+const merge = ef.openMerge(transactions);
+for (const segment of merge) out.write(segment);
+merge.close();
+```
+
+`openMergeWithModels` merges by the models, as `buildWithModels` builds.
+
+### Streaming the parse output (Native 2.0.0)
+
+`parse` returns the whole output. `parseStream` gives it, in blocks, to a file descriptor, a function, or
+anything with a synchronous `write(buffer)`, as it's made. A file descriptor keeps a large file's JSON out of
+memory:
+
+```javascript
+const fd = fs.openSync('claims.json', 'w');
+try {
+    const { length, offset } = ef.parseStream(edi, fd, ef.ParseMode.JSON_VALIDATE);
+} finally {
+    fs.closeSync(fd);
+}
+```
+
+The blocks are given during the call. An error thrown by the sink stops the parse and is thrown again by
+`parseStream`.
+
+### Models by value (Native 2.0.0)
+
+`addModel` adds a model's JSON as well as, or instead of, the map. A parse or split looks in the models
+added first, then in the map:
+
+```javascript
+ef.addModel(fs.readFileSync('model837P.json'));                    // under each message's keys
+ef.addModel(fs.readFileSync('acme-850.json'), '850:004010:ACME');  // under a key of your own
+ef.removeModel('850:004010:ACME');
+ef.clearModels();
+```
 
 ### Building EDI
 
 ```js
 const ediText = ef.build(transactions, '\r\n');   // postfix null for compact output
+```
+
+### Numbers as JSON numbers (Native 2.0.0)
+
+With `{"json": {"typed_numbers": true}}` in the config, `parse` writes the R and Nn elements as JSON
+numbers instead of strings; an Nn has its decimals implied, so `16000` in an N2 is `160.00`. Build such JSON
+with `buildWithModels`, which builds by the model of each transaction:
+
+```javascript
+const { output } = ef.parse(edi, ef.ParseMode.JSON, JSON.stringify({ json: { typed_numbers: true } }));
+const x12 = ef.buildWithModels(output, '\r\n');
 ```
 
 ## API reference
@@ -183,7 +245,8 @@ Conventions used by every function:
 - Inputs are UTF‑8 `byte*` + `int length`.
 - Output functions use **grow-and-retry**: if the buffer is too small the call
   returns `1` (`InsufficientCapacity`) and writes the required size into the
-  length out-parameter; reallocate and call again.
+  length out-parameter; reallocate and call again. `parse` keeps the output that
+  didn't fit, so the second call only copies it: the wrappers ask for the size first.
 - Exceptions never cross the boundary.
 
 Every wrapper throws `EdiFabricError` when the native call returns a non-zero
@@ -197,6 +260,9 @@ camelCase names; the C functions keep their ABI names on `loadLibrary().raw`.
 | Lifecycle | `initLogger`, `shutdownLogger`, `clearCache` |
 | Licensing | `ensureToken`, `getAppVersion`, `getToken`, `validateToken`, `setToken`, `getTokenExpiration`, `setSerial` |
 | Model map | `setMap` |
+| Models by value (2.0.0) | `addModel`, `removeModel`, `clearModels`, `countModels` |
+| Processing (2.0.0) | `parseStream`, `buildWithModels` |
+| Sessions (2.0.0) | `openSplit`, `openMerge`, `openMergeWithModels`, `SplitSession`, `MergeSession` |
 | Processing | `parse`, `startSplit`, `split`, `build`, `startMerge`, `merge`, `getResult` |
 | Errors | `getError`, `freeError`, `decodeString`, `check` |
 | Wrappers | `iterSplit`, `iterMerge` |
@@ -368,12 +434,14 @@ The easiest way to get the splitter configuration is to select the copy button n
 
 ## Threading
 
-The calls are synchronous and run on the calling thread. The library holds
-process-global state (model map, active split reader, active merge writer, last
-result, license) behind an internal lock. `parse` and `build` are independent per
-call, but each split or merge sequence must run to completion without another
-split or merge interleaving from a different thread. Each `worker_threads` worker
-shares the same process-global state.
+- Each call runs synchronously on the calling thread. `parse`, `parseStream`, `build`, `buildWithModels` and
+  sessions can run at once in worker threads, for different files. The models (`setMap`, `addModel`) are shared.
+- Use each session from one thread at a time.
+- `startSplit`/`split`, `startMerge`/`merge` and `getResult` are one split and one merge for the process:
+  don't interleave them. Use sessions instead.
+- Changing the models while files are parsed is safe: a parse uses the models as they were when it looked
+  them up.
+- `clearCache` forgets the license and the models and closes the sessions: call it when nothing else is running.
 
 ## Error codes
 
@@ -398,7 +466,7 @@ if you wish to continue.
 | 612 | The logger failed to log |
 | 613 | The map configuration file is invalid |
 | 614 | The output capacity must be positive |
-| 615 | Models map must be set before parsing or splitting |
+| 615 | Models map must be set, or models added, before parsing or splitting |
 | 616 | Mode must be any of: 1 - Parse, 2 - Parse and Validate, 3 - Parse and Validate and Acknowledge |
 | 617 | Parser failed. Contact support@edifabric.com and include a sample project/file to reproduce the issue |
 | 618 | Validation failed. Contact support@edifabric.com and include a sample project/file to reproduce the issue |
@@ -424,6 +492,10 @@ if you wish to continue.
 | 638 | The operation is not supported by your license |
 | 639 | Community daily quota exceeded. Your license has reached its daily call limit. Upgrade your plan at edifabric.com to continue |
 | 640 | The license server can't be reached and no valid token is cached. Check the internet connection, firewall and proxy settings, and try again. Contact support@edifabric.com if this continues |
+| 641 | The model isn't Native JSON, or has no transaction to map it by and no key was given. Enable logging for additional details |
+| 642 | No model was added with this key |
+| 643 | No session is open with this handle: it was closed, or cleared with `clear_cache` |
+| 644 | The output callback returned other than 0, so the parse was stopped |
 
 ## Troubleshooting
 

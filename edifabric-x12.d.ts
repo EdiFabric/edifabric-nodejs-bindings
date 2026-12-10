@@ -58,6 +58,11 @@ export const ErrorCode: Readonly<{
     INVALID_JSON: 637;
     INCORRECT_LICENSE: 638;
     LICENSE_QUOTA_EXCEEDED: 639;
+    LICENSE_SERVER_UNREACHABLE: 640;
+    MODEL_INCORRECT: 641;
+    MODEL_NOT_FOUND: 642;
+    SESSION_NOT_FOUND: 643;
+    OUTPUT_ABORTED: 644;
 }>;
 
 /** Thrown when a native call returns a non-zero status code. */
@@ -134,3 +139,58 @@ export function getResult(size: number): Buffer;
 
 export function iterSplit(edi: BytesLike, mode?: ParseMode, config?: BytesLike | null): Generator<SplitPayload, void, void>;
 export function iterMerge(json: BytesLike): Generator<Buffer, void, void>;
+
+/* Native 2.0.0 */
+
+/** Add a model (Native JSON) by value under key, or under each of its messages' keys when key is omitted. */
+export function addModel(model: BytesLike, key?: BytesLike | null): void;
+/** Remove the model added under key; throws 642 (MODEL_NOT_FOUND) when there's none. */
+export function removeModel(key: BytesLike): void;
+/** Remove every model added with addModel; the map stays. */
+export function clearModels(): void;
+/** The number of keys models were added under. */
+export function countModels(): number;
+
+/** Build X12 EDI by the model of each transaction; required for JSON parsed with typed numbers. */
+export function buildWithModels(json: BytesLike, postfix?: string | null, model?: BytesLike | null, capacity?: number | null): string;
+
+/** Where parseStream writes: a function given each block, a file descriptor, or anything with a synchronous write(buffer). */
+export type ParseSink = ((block: Buffer) => unknown) | number | { write(block: Buffer): unknown };
+
+export interface ParseStreamResult {
+    /** Total bytes written. */
+    length: number;
+    /** Byte offset where the validation/acknowledgment report starts; 0 for mode 1. */
+    offset: number;
+}
+
+/** Parse a whole interchange, giving the output to output as it's made, in blocks. */
+export function parseStream(edi: BytesLike, output: ParseSink, mode?: ParseMode, config?: BytesLike | null): ParseStreamResult;
+
+/** A split or merge of its own. Close it when done. */
+declare abstract class Session {
+    /** The native session handle. */
+    readonly handle: number | bigint;
+    /** Release the session. Closing it again does nothing. */
+    /** Also available as [Symbol.dispose] on Node versions that define it, for `using`. */
+    close(): void;
+}
+
+export class SplitSession extends Session implements Iterable<SplitPayload> {
+    /** Advance one step; payload is empty on steps without data. */
+    next(): SplitPayload;
+    [Symbol.iterator](): Iterator<SplitPayload>;
+}
+
+export class MergeSession extends Session implements Iterable<Buffer> {
+    /** The next segment, or null at the end. */
+    next(): Buffer | null;
+    [Symbol.iterator](): Iterator<Buffer>;
+}
+
+/** Open a split session; any number can be open at once. */
+export function openSplit(edi: BytesLike, mode?: ParseMode, config?: BytesLike | null): SplitSession;
+/** Open a merge session from a full interchange JSON document. */
+export function openMerge(json: BytesLike): MergeSession;
+/** Open a merge session that builds by the models, as buildWithModels does. */
+export function openMergeWithModels(json: BytesLike, model?: BytesLike | null): MergeSession;

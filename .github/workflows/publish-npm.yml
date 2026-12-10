@@ -53,6 +53,10 @@ jobs:
           name: npm-packages
           path: dist/npm
       - name: Install the packed packages into a scratch project
+        env:
+          # A serial of your own keeps the smoke tests off the demo serial's small daily quota.
+          EDIFABRIC_SERIAL: ${{ secrets.EDIFABRIC_SERIAL }}
+          EDIFABRIC_SAMPLES: ${{ github.workspace }}
         run: |
           platform="x12-$(node -p process.platform)-$(node -p process.arch)"
           mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"

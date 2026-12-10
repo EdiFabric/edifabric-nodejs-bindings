@@ -23,6 +23,7 @@ const DEFAULT_SERIAL = 'bd96a836feca45cb91c86ee65d281f52';
 
 const ROOT = __dirname;
 const MAP_PATH = path.join(ROOT, 'map', 'map.json');
+const MODEL_837P_PATH = path.join(ROOT, 'map', 'model837P.json');
 const SAMPLE_EDI_PATH = path.join(ROOT, 'edi', '837p.txt');
 const SAMPLE_EDI_INVALID_PATH = path.join(ROOT, 'edi', '837p_error.txt');
 
@@ -214,6 +215,93 @@ function demoIterators(parsedJson) {
 }
 
 /** getTokenExpiration */
+function demoModels() {
+    section('Models by value: addModel, countModels, removeModel, clearModels');
+
+    const model = fs.readFileSync(MODEL_837P_PATH);
+    ef.addModel(model);
+    console.log("  addModel <- map/model837P.json (no key: added under each message's keys)");
+    ef.addModel(model, '837:005010X222A1:ACME');
+    console.log('  addModel <- the same model under the key 837:005010X222A1:ACME');
+    console.log(`  countModels -> ${ef.countModels()}`);
+    ef.removeModel('837:005010X222A1:ACME');
+    console.log(`  removeModel(837:005010X222A1:ACME) -> countModels ${ef.countModels()}`);
+    try {
+        ef.removeModel('850');
+    } catch (error) {
+        console.log(`  removeModel(850) -> ${error.code} ${error.nativeMessage}`);
+    }
+}
+
+function demoTypedNumbers() {
+    section('Typed numbers: parse with json.typed_numbers, buildWithModels');
+
+    const { output } = ef.parse(SAMPLE_EDI, ef.ParseMode.JSON, JSON.stringify({ json: { typed_numbers: true } }));
+    console.log(`  R and Nn elements are JSON numbers: ${preview(output, 300)}`);
+    const edi = ef.buildWithModels(output, require('os').EOL);
+    console.log(`  buildWithModels -> ${edi.length} bytes of X12, by the model of each transaction`);
+    console.log(preview(edi));
+    return output;
+}
+
+function demoParseStream() {
+    section('Streaming parse: parseStream to a file');
+
+    const file = path.join(require('os').tmpdir(), '837p.json');
+    const fd = fs.openSync(file, 'w');
+    try {
+        const { length, offset } = ef.parseStream(SAMPLE_EDI, fd, ef.ParseMode.JSON_VALIDATE, JSON.stringify(PARSE_CONFIG));
+        console.log(`  parseStream -> ${length} bytes written to ${file}, validation from byte ${offset}`);
+    } finally {
+        fs.closeSync(fd);
+        fs.rmSync(file, { force: true });
+    }
+
+    const blocks = [];
+    const { length } = ef.parseStream(SAMPLE_EDI, (block) => blocks.push(block));
+    console.log(`  parseStream to a function -> ${blocks.length} blocks, ${length} bytes`);
+}
+
+function demoSessions(typedJson) {
+    section('Sessions: openSplit twice at once, openMerge, openMergeWithModels');
+
+    const config = JSON.stringify(SPLIT_CONFIG);
+    const first = ef.openSplit(SAMPLE_EDI, ef.ParseMode.JSON, config);
+    const second = ef.openSplit(SAMPLE_EDI, ef.ParseMode.JSON, config);
+    try {
+        // Two splits open at once, stepped in turn: startSplit allows only one.
+        const sizes = [[], []];
+        const done = [false, false];
+        while (!done[0] || !done[1]) {
+            [first, second].forEach((session, index) => {
+                if (done[index]) return;
+                const step = session.next();
+                if (step.payload.length > 0) sizes[index].push(step.payload.length);
+                done[index] = step.isLast;
+            });
+        }
+        sizes.forEach((list, index) => console.log(`  openSplit ${index + 1} -> sizes [${list.join(', ')}]`));
+    } finally {
+        first.close();
+        second.close();
+    }
+
+    const merge = ef.openMerge(ef.parse(SAMPLE_EDI).output);
+    try {
+        console.log(`  openMerge -> ${[...merge].length} segments`);
+    } finally {
+        merge.close();
+    }
+
+    const withModels = ef.openMergeWithModels(typedJson);
+    try {
+        const segments = [...withModels];
+        console.log(`  openMergeWithModels (typed numbers) -> ${segments.length} segments, first ${segments[0].toString('utf8')}`);
+    } finally {
+        withModels.close();
+    }
+}
+
 function demoTokenExpiration() {
     section('Licensing: getTokenExpiration');
 
@@ -226,7 +314,7 @@ function demoTeardown() {
     section('Teardown: clearCache, shutdownLogger');
 
     ef.clearCache();
-    console.log('  clearCache -> map, license, stream state and results reset');
+    console.log('  clearCache -> map, models, license, sessions, stream state and results reset');
     ef.shutdownLogger();
     console.log('  shutdownLogger -> logger stopped');
 }
@@ -281,6 +369,14 @@ function main() {
             demoBuild(parsedJson);
             demoMerge(parsedJson);
             demoIterators(parsedJson);
+
+            // Native 2.0.0
+            demoModels();
+            const typedJson = demoTypedNumbers();
+            demoParseStream();
+            demoSessions(typedJson);
+            ef.clearModels();
+            console.log('  clearModels -> the models added are removed; the map stays');
             demoTeardown();
         } catch (error) {
             if (!(error instanceof ef.EdiFabricError)) throw error;

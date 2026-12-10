@@ -45,6 +45,7 @@ try {
         Invoke-Checked npm init -y | Out-Null
         Invoke-Checked npm install --silent --no-audit --no-fund "./$mainTgz" "./$platformTgz"
         Copy-Item (Join-Path $root 'scripts/smoke-test.cjs') .
+        $env:EDIFABRIC_SAMPLES = $root
         Invoke-Checked node smoke-test.cjs
     }
     finally {
